@@ -1,0 +1,1318 @@
+# RuyrBrowser для Android — весь проект в одном файле.
+# Положите его в репозиторий по пути .github/workflows/build.yml
+# Workflow сам создаёт все файлы приложения и собирает APK.
+name: Build RuyrBrowser APK
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    name: Build APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write project files
+        shell: bash
+        run: |
+          set -e
+          mkdir -p ruyrbrowser-android && cd ruyrbrowser-android
+          mkdir -p app/src/main/java/com/ruyr/browser app/src/main/res/drawable app/src/main/res/drawable-nodpi
+          cat > settings.gradle <<'RUYR_EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "RuyrBrowser"
+          include ':app'
+          RUYR_EOF
+          cat > build.gradle <<'RUYR_EOF'
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+          }
+          RUYR_EOF
+          cat > gradle.properties <<'RUYR_EOF'
+          org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
+          android.useAndroidX=false
+          android.nonTransitiveRClass=true
+          RUYR_EOF
+          cat > app/build.gradle <<'RUYR_EOF'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.ruyr.browser'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId "com.ruyr.browser"
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+                  encoding "UTF-8"
+              }
+          }
+          RUYR_EOF
+          cat > app/src/main/AndroidManifest.xml <<'RUYR_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+              <application
+                  android:allowBackup="true"
+                  android:icon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher"
+                  android:label="RuyrBrowser"
+                  android:supportsRtl="true"
+                  android:usesCleartextTraffic="true"
+                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:launchMode="singleTask"
+                      android:windowSoftInputMode="adjustResize"
+                      android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode">
+
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+
+                      <intent-filter>
+                          <action android:name="android.intent.action.VIEW" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                          <category android:name="android.intent.category.BROWSABLE" />
+                          <data android:scheme="http" />
+                          <data android:scheme="https" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          RUYR_EOF
+          cat > app/src/main/java/com/ruyr/browser/MainActivity.java <<'RUYR_EOF'
+          package com.ruyr.browser;
+
+          import android.app.Activity;
+          import android.app.AlertDialog;
+          import android.content.ActivityNotFoundException;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.content.res.ColorStateList;
+          import android.graphics.Bitmap;
+          import android.graphics.Color;
+          import android.graphics.LinearGradient;
+          import android.graphics.Shader;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.text.Editable;
+          import android.text.Html;
+          import android.text.InputType;
+          import android.text.TextUtils;
+          import android.text.TextWatcher;
+          import android.util.TypedValue;
+          import android.view.Gravity;
+          import android.view.KeyEvent;
+          import android.view.View;
+          import android.view.ViewGroup;
+          import android.view.inputmethod.EditorInfo;
+          import android.view.inputmethod.InputMethodManager;
+          import android.webkit.CookieManager;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebResourceError;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.BaseAdapter;
+          import android.widget.EditText;
+          import android.widget.FrameLayout;
+          import android.widget.HorizontalScrollView;
+          import android.widget.ImageButton;
+          import android.widget.ImageView;
+          import android.widget.LinearLayout;
+          import android.widget.ListView;
+          import android.widget.ProgressBar;
+          import android.widget.TextView;
+
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          import java.text.DateFormat;
+          import java.util.ArrayList;
+          import java.util.Date;
+          import java.util.Locale;
+          import java.util.regex.Pattern;
+
+          public class MainActivity extends Activity {
+
+              private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
+              private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
+
+              private static final int BG = Color.parseColor("#140D24");
+              private static final int SURFACE = Color.parseColor("#1D1433");
+              private static final int SURFACE2 = Color.parseColor("#281C46");
+              private static final int SURFACE3 = Color.parseColor("#33245A");
+              private static final int LINE = Color.parseColor("#3A2B66");
+              private static final int TEXT = Color.parseColor("#F1ECFF");
+              private static final int MUTED = Color.parseColor("#A89CCC");
+              private static final int MAGENTA = Color.parseColor("#FF00FF");
+              private static final int VIOLET = Color.parseColor("#8F5DF2");
+              private static final int CYAN = Color.parseColor("#27BDE6");
+
+              private static final String GOOGLE_SEARCH = "https://www.google.com/search?q=";
+              private static final String YANDEX_SEARCH = "https://yandex.ru/search/?text=";
+              private static final int HISTORY_LIMIT = 500;
+
+              private static final Pattern DOMAIN =
+                      Pattern.compile("^([\\p{L}\\p{N}-]+\\.)+\\p{L}{2,}(:\\d+)?([/?#].*)?$");
+              private static final Pattern IPV4 =
+                      Pattern.compile("^(\\d{1,3}\\.){3}\\d{1,3}(:\\d+)?([/?#].*)?$");
+              private static final Pattern LOCALHOST =
+                      Pattern.compile("^localhost(:\\d+)?([/?#].*)?$", Pattern.CASE_INSENSITIVE);
+
+              private static class Tab {
+                  WebView web;
+                  String title = "Новая вкладка";
+                  String url = "";
+                  boolean loading = false;
+                  int progress = 0;
+              }
+
+              private static class Hist {
+                  String url;
+                  String title;
+                  long time;
+              }
+
+              private SharedPreferences prefs;
+              private String engine = "google";
+
+              private final ArrayList<Tab> tabs = new ArrayList<>();
+              private Tab active = null;
+              private final ArrayList<Hist> history = new ArrayList<>();
+
+              private HorizontalScrollView tabScroll;
+              private LinearLayout tabStrip;
+              private ImageButton newTabBtn;
+              private ImageButton backBtn;
+              private ImageButton forwardBtn;
+              private ImageButton reloadBtn;
+              private ImageButton historyBtn;
+              private TextView engineBtn;
+              private EditText address;
+              private ProgressBar progress;
+              private FrameLayout content;
+              private LinearLayout startPage;
+              private EditText startInput;
+              private TextView chipGoogle;
+              private TextView chipYandex;
+
+              /* ============================ Жизненный цикл ============================ */
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  prefs = getSharedPreferences("ruyr", MODE_PRIVATE);
+                  engine = "yandex".equals(prefs.getString("engine", "google")) ? "yandex" : "google";
+                  loadHistory();
+
+                  getWindow().setStatusBarColor(BG);
+                  getWindow().setNavigationBarColor(BG);
+
+                  setContentView(buildUi());
+                  refreshEngine();
+
+                  Uri data = getIntent() != null ? getIntent().getData() : null;
+                  newTab(data != null ? data.toString() : null);
+              }
+
+              @Override
+              protected void onNewIntent(Intent intent) {
+                  super.onNewIntent(intent);
+                  setIntent(intent);
+                  Uri data = intent != null ? intent.getData() : null;
+                  if (data != null) {
+                      newTab(data.toString());
+                  }
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (active != null && active.web.canGoBack()) {
+                      active.web.goBack();
+                      return;
+                  }
+                  if (tabs.size() > 1 && active != null) {
+                      closeTab(active);
+                      return;
+                  }
+                  super.onBackPressed();
+              }
+
+              @Override
+              protected void onDestroy() {
+                  for (Tab t : tabs) {
+                      t.web.destroy();
+                  }
+                  tabs.clear();
+                  super.onDestroy();
+              }
+
+              /* ============================ Интерфейс ============================ */
+
+              private int dp(int value) {
+                  return Math.round(value * getResources().getDisplayMetrics().density);
+              }
+
+              private GradientDrawable round(int color, int radiusDp, int strokeDp, int strokeColor) {
+                  GradientDrawable d = new GradientDrawable();
+                  d.setColor(color);
+                  d.setCornerRadius(dp(radiusDp));
+                  if (strokeDp > 0) {
+                      d.setStroke(dp(strokeDp), strokeColor);
+                  }
+                  return d;
+              }
+
+              private ImageButton iconButton(int resId, String description) {
+                  ImageButton b = new ImageButton(this);
+                  b.setImageResource(resId);
+                  b.setContentDescription(description);
+                  b.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+                  b.setPadding(dp(10), dp(10), dp(10), dp(10));
+                  TypedValue tv = new TypedValue();
+                  getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true);
+                  if (tv.resourceId != 0) {
+                      b.setBackgroundResource(tv.resourceId);
+                  } else {
+                      b.setBackgroundColor(Color.TRANSPARENT);
+                  }
+                  return b;
+              }
+
+              private void setEnabledAlpha(View v, boolean enabled) {
+                  v.setEnabled(enabled);
+                  v.setAlpha(enabled ? 1f : 0.35f);
+              }
+
+              private View buildUi() {
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setBackgroundColor(BG);
+                  root.setFitsSystemWindows(true);
+
+                  /* ---- Полоса вкладок ---- */
+                  LinearLayout tabBar = new LinearLayout(this);
+                  tabBar.setOrientation(LinearLayout.HORIZONTAL);
+                  tabBar.setGravity(Gravity.CENTER_VERTICAL);
+                  tabBar.setBackgroundColor(BG);
+
+                  tabScroll = new HorizontalScrollView(this);
+                  tabScroll.setHorizontalScrollBarEnabled(false);
+                  tabStrip = new LinearLayout(this);
+                  tabStrip.setOrientation(LinearLayout.HORIZONTAL);
+                  tabStrip.setGravity(Gravity.CENTER_VERTICAL);
+                  tabScroll.addView(tabStrip, new FrameLayout.LayoutParams(WRAP, MATCH));
+                  tabBar.addView(tabScroll, new LinearLayout.LayoutParams(0, MATCH, 1f));
+
+                  newTabBtn = iconButton(R.drawable.ic_plus, "Новая вкладка");
+                  tabBar.addView(newTabBtn, new LinearLayout.LayoutParams(dp(44), dp(44)));
+                  root.addView(tabBar, new LinearLayout.LayoutParams(MATCH, dp(44)));
+
+                  /* ---- Панель инструментов ---- */
+                  LinearLayout bar = new LinearLayout(this);
+                  bar.setOrientation(LinearLayout.HORIZONTAL);
+                  bar.setGravity(Gravity.CENTER_VERTICAL);
+                  bar.setBackgroundColor(SURFACE2);
+                  bar.setPadding(dp(4), dp(4), dp(4), dp(4));
+
+                  backBtn = iconButton(R.drawable.ic_back, "Назад");
+                  forwardBtn = iconButton(R.drawable.ic_forward, "Вперёд");
+                  reloadBtn = iconButton(R.drawable.ic_reload, "Обновить");
+                  bar.addView(backBtn, new LinearLayout.LayoutParams(dp(40), dp(40)));
+                  bar.addView(forwardBtn, new LinearLayout.LayoutParams(dp(40), dp(40)));
+                  bar.addView(reloadBtn, new LinearLayout.LayoutParams(dp(40), dp(40)));
+
+                  LinearLayout pill = new LinearLayout(this);
+                  pill.setOrientation(LinearLayout.HORIZONTAL);
+                  pill.setGravity(Gravity.CENTER_VERTICAL);
+                  pill.setBackground(round(BG, 20, 1, LINE));
+
+                  engineBtn = new TextView(this);
+                  engineBtn.setGravity(Gravity.CENTER);
+                  engineBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+                  engineBtn.setTypeface(Typeface.DEFAULT_BOLD);
+                  LinearLayout.LayoutParams engLp = new LinearLayout.LayoutParams(dp(28), dp(28));
+                  engLp.setMargins(dp(6), 0, dp(2), 0);
+                  pill.addView(engineBtn, engLp);
+
+                  address = new EditText(this);
+                  address.setSingleLine(true);
+                  address.setBackground(null);
+                  address.setTextColor(TEXT);
+                  address.setHintTextColor(MUTED);
+                  address.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+                  address.setPadding(dp(8), 0, dp(12), 0);
+                  address.setSelectAllOnFocus(true);
+                  address.setImeOptions(EditorInfo.IME_ACTION_GO);
+                  address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+                  pill.addView(address, new LinearLayout.LayoutParams(0, MATCH, 1f));
+
+                  LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+                  pillLp.setMargins(dp(4), 0, dp(4), 0);
+                  bar.addView(pill, pillLp);
+
+                  historyBtn = iconButton(R.drawable.ic_history, "История");
+                  bar.addView(historyBtn, new LinearLayout.LayoutParams(dp(40), dp(40)));
+                  root.addView(bar, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+                  /* ---- Индикатор загрузки ---- */
+                  progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+                  progress.setMax(100);
+                  progress.setProgressTintList(ColorStateList.valueOf(CYAN));
+                  progress.setVisibility(View.GONE);
+                  root.addView(progress, new LinearLayout.LayoutParams(MATCH, dp(3)));
+
+                  /* ---- Содержимое ---- */
+                  content = new FrameLayout(this);
+                  content.setBackgroundColor(BG);
+                  buildStartPage();
+                  content.addView(startPage, new FrameLayout.LayoutParams(MATCH, MATCH));
+                  root.addView(content, new LinearLayout.LayoutParams(MATCH, 0, 1f));
+
+                  /* ---- Обработчики ---- */
+                  newTabBtn.setOnClickListener(v -> newTab(null));
+
+                  backBtn.setOnClickListener(v -> {
+                      if (active != null && active.web.canGoBack()) {
+                          active.web.goBack();
+                      }
+                  });
+
+                  forwardBtn.setOnClickListener(v -> {
+                      if (active != null && active.web.canGoForward()) {
+                          active.web.goForward();
+                      }
+                  });
+
+                  reloadBtn.setOnClickListener(v -> {
+                      if (active == null) {
+                          return;
+                      }
+                      if (active.loading) {
+                          active.web.stopLoading();
+                          active.loading = false;
+                          updateProgress();
+                          renderTabs();
+                      } else if (!active.url.isEmpty()) {
+                          active.web.loadUrl(active.url);
+                      }
+                  });
+
+                  historyBtn.setOnClickListener(v -> showHistory());
+                  engineBtn.setOnClickListener(v -> showEngineDialog());
+
+                  address.setOnEditorActionListener((v, actionId, event) -> {
+                      boolean enter = event != null
+                              && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                              && event.getAction() == KeyEvent.ACTION_DOWN;
+                      if (actionId == EditorInfo.IME_ACTION_GO || enter) {
+                          navigate(address.getText().toString());
+                          return true;
+                      }
+                      return false;
+                  });
+
+                  return root;
+              }
+
+              private void buildStartPage() {
+                  startPage = new LinearLayout(this);
+                  startPage.setOrientation(LinearLayout.VERTICAL);
+                  startPage.setGravity(Gravity.CENTER);
+                  startPage.setBackgroundColor(BG);
+                  startPage.setPadding(dp(24), dp(24), dp(24), dp(24));
+
+                  ImageView logo = new ImageView(this);
+                  logo.setImageResource(R.drawable.logo);
+                  logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                  startPage.addView(logo, new LinearLayout.LayoutParams(dp(120), dp(120)));
+
+                  TextView name = new TextView(this);
+                  name.setText("RuyrBrowser");
+                  name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30);
+                  name.setTypeface(Typeface.DEFAULT_BOLD);
+                  name.setTextColor(TEXT);
+                  name.getPaint().setShader(new LinearGradient(
+                          0, 0, dp(230), 0,
+                          new int[]{MAGENTA, VIOLET, CYAN}, null, Shader.TileMode.CLAMP));
+                  LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(WRAP, WRAP);
+                  nameLp.setMargins(0, dp(12), 0, dp(20));
+                  startPage.addView(name, nameLp);
+
+                  startInput = new EditText(this);
+                  startInput.setSingleLine(true);
+                  startInput.setBackground(round(SURFACE, 26, 1, LINE));
+                  startInput.setTextColor(TEXT);
+                  startInput.setHintTextColor(MUTED);
+                  startInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+                  startInput.setPadding(dp(20), 0, dp(20), 0);
+                  startInput.setImeOptions(EditorInfo.IME_ACTION_GO);
+                  startInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+                  startPage.addView(startInput, new LinearLayout.LayoutParams(MATCH, dp(52)));
+                  startInput.setOnEditorActionListener((v, actionId, event) -> {
+                      boolean enter = event != null
+                              && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                              && event.getAction() == KeyEvent.ACTION_DOWN;
+                      if (actionId == EditorInfo.IME_ACTION_GO || enter) {
+                          String value = startInput.getText().toString();
+                          startInput.setText("");
+                          navigate(value);
+                          return true;
+                      }
+                      return false;
+                  });
+
+                  LinearLayout chips = new LinearLayout(this);
+                  chips.setOrientation(LinearLayout.HORIZONTAL);
+                  chips.setGravity(Gravity.CENTER);
+
+                  TextView label = new TextView(this);
+                  label.setText("Искать в:");
+                  label.setTextColor(MUTED);
+                  label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                  chips.addView(label, new LinearLayout.LayoutParams(WRAP, WRAP));
+
+                  chipGoogle = makeChip("Google");
+                  chipYandex = makeChip("Яндекс");
+                  chipGoogle.setOnClickListener(v -> setEngine("google"));
+                  chipYandex.setOnClickListener(v -> setEngine("yandex"));
+                  chips.addView(chipGoogle, chipParams());
+                  chips.addView(chipYandex, chipParams());
+
+                  LinearLayout.LayoutParams chipsLp = new LinearLayout.LayoutParams(WRAP, WRAP);
+                  chipsLp.setMargins(0, dp(16), 0, 0);
+                  startPage.addView(chips, chipsLp);
+              }
+
+              private TextView makeChip(String text) {
+                  TextView t = new TextView(this);
+                  t.setText(text);
+                  t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                  t.setGravity(Gravity.CENTER);
+                  t.setPadding(dp(16), dp(8), dp(16), dp(8));
+                  return t;
+              }
+
+              private LinearLayout.LayoutParams chipParams() {
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(WRAP, WRAP);
+                  lp.setMargins(dp(8), 0, 0, 0);
+                  return lp;
+              }
+
+              private void styleChip(TextView chip, boolean selected) {
+                  chip.setBackground(selected
+                          ? round(SURFACE3, 20, 2, VIOLET)
+                          : round(SURFACE, 20, 1, LINE));
+                  chip.setTextColor(selected ? TEXT : MUTED);
+              }
+
+              /* ============================ Поисковая система ============================ */
+
+              private void setEngine(String value) {
+                  engine = "yandex".equals(value) ? "yandex" : "google";
+                  prefs.edit().putString("engine", engine).apply();
+                  refreshEngine();
+              }
+
+              private void refreshEngine() {
+                  boolean google = "google".equals(engine);
+
+                  GradientDrawable circle = new GradientDrawable();
+                  circle.setShape(GradientDrawable.OVAL);
+                  if (google) {
+                      circle.setColor(Color.WHITE);
+                      engineBtn.setText("G");
+                      engineBtn.setTextColor(Color.parseColor("#4285F4"));
+                  } else {
+                      circle.setColor(Color.parseColor("#FC3F1D"));
+                      engineBtn.setText("Я");
+                      engineBtn.setTextColor(Color.WHITE);
+                  }
+                  engineBtn.setBackground(circle);
+
+                  String hint = "Поиск в " + (google ? "Google" : "Яндекс") + " или адрес сайта";
+                  address.setHint(hint);
+                  startInput.setHint(hint);
+
+                  styleChip(chipGoogle, google);
+                  styleChip(chipYandex, !google);
+              }
+
+              private void showEngineDialog() {
+                  String[] names = {"Google", "Яндекс"};
+                  int checked = "google".equals(engine) ? 0 : 1;
+                  new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                          .setTitle("Искать через")
+                          .setSingleChoiceItems(names, checked, (dialog, which) -> {
+                              setEngine(which == 0 ? "google" : "yandex");
+                              dialog.dismiss();
+                          })
+                          .setNegativeButton("Отмена", null)
+                          .show();
+              }
+
+              /* ============================ Адрес / поиск ============================ */
+
+              private static boolean isWeb(String url) {
+                  if (url == null) {
+                      return false;
+                  }
+                  String low = url.toLowerCase(Locale.ROOT);
+                  return low.startsWith("http://") || low.startsWith("https://");
+              }
+
+              private static boolean hasSpace(String s) {
+                  for (int i = 0; i < s.length(); i++) {
+                      if (Character.isWhitespace(s.charAt(i))) {
+                          return true;
+                      }
+                  }
+                  return false;
+              }
+
+              private static String hostOf(String url) {
+                  try {
+                      String host = Uri.parse(url).getHost();
+                      if (host == null || host.isEmpty()) {
+                          return url;
+                      }
+                      return host.startsWith("www.") ? host.substring(4) : host;
+                  } catch (Exception e) {
+                      return url;
+                  }
+              }
+
+              private String resolveInput(String raw) {
+                  if (raw == null) {
+                      return null;
+                  }
+                  String text = raw.trim();
+                  if (text.isEmpty()) {
+                      return null;
+                  }
+                  if (isWeb(text)) {
+                      return text;
+                  }
+                  if (!hasSpace(text)) {
+                      if (LOCALHOST.matcher(text).matches() || IPV4.matcher(text).matches()) {
+                          return "http://" + text;
+                      }
+                      if (DOMAIN.matcher(text).matches()) {
+                          return "https://" + text;
+                      }
+                  }
+                  String base = "yandex".equals(engine) ? YANDEX_SEARCH : GOOGLE_SEARCH;
+                  return base + Uri.encode(text);
+              }
+
+              private void navigate(String raw) {
+                  String url = resolveInput(raw);
+                  if (url == null) {
+                      return;
+                  }
+                  if (active == null) {
+                      newTab(url);
+                  } else {
+                      load(active, url);
+                  }
+                  hideKeyboard();
+              }
+
+              private void load(Tab tab, String url) {
+                  tab.url = url;
+                  tab.title = hostOf(url);
+                  tab.web.loadUrl(url);
+                  if (tab == active) {
+                      address.setText(url);
+                      updateStart();
+                  }
+                  renderTabs();
+              }
+
+              private void hideKeyboard() {
+                  InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                  if (imm != null && address != null) {
+                      imm.hideSoftInputFromWindow(address.getWindowToken(), 0);
+                  }
+                  if (address != null) {
+                      address.clearFocus();
+                  }
+                  if (startInput != null) {
+                      startInput.clearFocus();
+                  }
+              }
+
+              /* ============================ Вкладки ============================ */
+
+              private Tab newTab(String url) {
+                  final Tab tab = new Tab();
+                  tab.web = createWebView(tab);
+                  tab.web.setVisibility(View.GONE);
+                  content.addView(tab.web, 0, new FrameLayout.LayoutParams(MATCH, MATCH));
+                  tabs.add(tab);
+                  selectTab(tab);
+                  if (url != null && !url.isEmpty()) {
+                      load(tab, url);
+                  }
+                  return tab;
+              }
+
+              private void selectTab(Tab tab) {
+                  active = tab;
+                  for (Tab t : tabs) {
+                      t.web.setVisibility(t == tab ? View.VISIBLE : View.GONE);
+                  }
+                  address.setText(tab.url);
+                  updateStart();
+                  updateNav();
+                  updateProgress();
+                  renderTabs();
+              }
+
+              private void closeTab(Tab tab) {
+                  int index = tabs.indexOf(tab);
+                  if (index < 0) {
+                      return;
+                  }
+                  tabs.remove(index);
+                  content.removeView(tab.web);
+                  tab.web.stopLoading();
+                  tab.web.destroy();
+
+                  if (tabs.isEmpty()) {
+                      active = null;
+                      newTab(null);
+                      return;
+                  }
+                  if (tab == active) {
+                      selectTab(tabs.get(Math.min(index, tabs.size() - 1)));
+                  } else {
+                      renderTabs();
+                  }
+              }
+
+              private void renderTabs() {
+                  tabStrip.removeAllViews();
+                  View activeView = null;
+
+                  for (final Tab t : new ArrayList<>(tabs)) {
+                      LinearLayout item = new LinearLayout(this);
+                      item.setOrientation(LinearLayout.HORIZONTAL);
+                      item.setGravity(Gravity.CENTER_VERTICAL);
+                      item.setBackground(round(t == active ? SURFACE3 : SURFACE, 16, 0, 0));
+                      item.setPadding(dp(12), 0, dp(2), 0);
+
+                      TextView title = new TextView(this);
+                      title.setText(t.title);
+                      title.setTextColor(t == active ? TEXT : MUTED);
+                      title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                      title.setSingleLine(true);
+                      title.setEllipsize(TextUtils.TruncateAt.END);
+                      title.setMaxWidth(dp(130));
+                      item.addView(title, new LinearLayout.LayoutParams(WRAP, WRAP));
+
+                      TextView close = new TextView(this);
+                      close.setText("×");
+                      close.setTextColor(MUTED);
+                      close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+                      close.setGravity(Gravity.CENTER);
+                      item.addView(close, new LinearLayout.LayoutParams(dp(30), dp(32)));
+
+                      item.setOnClickListener(v -> selectTab(t));
+                      close.setOnClickListener(v -> closeTab(t));
+
+                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(WRAP, dp(32));
+                      lp.setMargins(dp(3), 0, dp(3), 0);
+                      tabStrip.addView(item, lp);
+
+                      if (t == active) {
+                          activeView = item;
+                      }
+                  }
+
+                  final View target = activeView;
+                  if (target != null) {
+                      tabScroll.post(() -> tabScroll.smoothScrollTo(Math.max(0, target.getLeft() - dp(40)), 0));
+                  }
+
+                  boolean loading = active != null && active.loading;
+                  reloadBtn.setImageResource(loading ? R.drawable.ic_close : R.drawable.ic_reload);
+                  reloadBtn.setContentDescription(loading ? "Остановить" : "Обновить");
+              }
+
+              private void updateStart() {
+                  startPage.setVisibility(active != null && active.url.isEmpty() ? View.VISIBLE : View.GONE);
+              }
+
+              private void updateNav() {
+                  setEnabledAlpha(backBtn, active != null && active.web.canGoBack());
+                  setEnabledAlpha(forwardBtn, active != null && active.web.canGoForward());
+              }
+
+              private void updateProgress() {
+                  if (active != null && active.loading) {
+                      progress.setVisibility(View.VISIBLE);
+                      progress.setProgress(active.progress);
+                  } else {
+                      progress.setVisibility(View.GONE);
+                  }
+              }
+
+              /* ============================ WebView ============================ */
+
+              private WebView createWebView(final Tab tab) {
+                  WebView web = new WebView(this);
+                  WebSettings s = web.getSettings();
+                  s.setJavaScriptEnabled(true);
+                  s.setDomStorageEnabled(true);
+                  s.setLoadWithOverviewMode(true);
+                  s.setUseWideViewPort(true);
+                  s.setSupportZoom(true);
+                  s.setBuiltInZoomControls(true);
+                  s.setDisplayZoomControls(false);
+                  s.setAllowFileAccess(false);
+                  s.setAllowContentAccess(false);
+                  s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+                  s.setUserAgentString(s.getUserAgentString().replace("; wv", ""));
+
+                  CookieManager cookies = CookieManager.getInstance();
+                  cookies.setAcceptCookie(true);
+                  cookies.setAcceptThirdPartyCookies(web, true);
+
+                  web.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
+                      try {
+                          startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                      } catch (Exception ignored) {
+                          // нет приложения для скачивания
+                      }
+                  });
+
+                  web.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                          String url = request.getUrl().toString();
+                          if (isWeb(url) || url.startsWith("about:") || url.startsWith("data:")) {
+                              return false;
+                          }
+                          try {
+                              startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                          } catch (ActivityNotFoundException ignored) {
+                              // подходящего приложения нет
+                          } catch (Exception ignored) {
+                              // неподдерживаемая ссылка
+                          }
+                          return true;
+                      }
+
+                      @Override
+                      public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                          tab.loading = true;
+                          tab.progress = 0;
+                          if (isWeb(url)) {
+                              tab.url = url;
+                              if (tab == active) {
+                                  address.setText(url);
+                              }
+                          }
+                          if (tab == active) {
+                              updateStart();
+                              updateNav();
+                              updateProgress();
+                          }
+                          renderTabs();
+                      }
+
+                      @Override
+                      public void onPageFinished(WebView view, String url) {
+                          tab.loading = false;
+                          if (isWeb(url)) {
+                              tab.url = url;
+                              addHistory(url, view.getTitle());
+                          }
+                          if (tab == active) {
+                              updateNav();
+                              updateProgress();
+                          }
+                          renderTabs();
+                      }
+
+                      @Override
+                      public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                          if (!request.isForMainFrame()) {
+                              return;
+                          }
+                          String shownUrl = Html.escapeHtml(request.getUrl().toString());
+                          String description = Html.escapeHtml(String.valueOf(error.getDescription()));
+                          String html = "<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
+                                  + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+                                  + "<title>Не удалось открыть страницу</title></head>"
+                                  + "<body style=\"margin:0;padding:32px 24px;background:#140d24;color:#f1ecff;"
+                                  + "font-family:sans-serif;text-align:center\">"
+                                  + "<h2>Не удалось открыть страницу</h2>"
+                                  + "<p style=\"color:#a89ccc;word-break:break-all\">" + shownUrl + "</p>"
+                                  + "<p style=\"color:#a89ccc\">" + description + "</p>"
+                                  + "<p style=\"color:#a89ccc\">Проверьте подключение к интернету и адрес сайта.</p>"
+                                  + "</body></html>";
+                          view.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
+                      }
+                  });
+
+                  web.setWebChromeClient(new WebChromeClient() {
+                      @Override
+                      public void onReceivedTitle(WebView view, String title) {
+                          if (title == null || title.isEmpty() || title.startsWith("about:")) {
+                              return;
+                          }
+                          tab.title = title;
+                          updateHistoryTitle(tab.url, title);
+                          renderTabs();
+                      }
+
+                      @Override
+                      public void onProgressChanged(WebView view, int newProgress) {
+                          tab.progress = newProgress;
+                          if (tab == active) {
+                              updateProgress();
+                          }
+                      }
+                  });
+
+                  return web;
+              }
+
+              /* ============================ История ============================ */
+
+              private void loadHistory() {
+                  history.clear();
+                  try {
+                      JSONArray arr = new JSONArray(prefs.getString("history", "[]"));
+                      for (int i = 0; i < arr.length(); i++) {
+                          JSONObject o = arr.getJSONObject(i);
+                          Hist h = new Hist();
+                          h.url = o.getString("url");
+                          h.title = o.optString("title", h.url);
+                          h.time = o.optLong("time", 0L);
+                          history.add(h);
+                      }
+                  } catch (Exception e) {
+                      history.clear();
+                  }
+              }
+
+              private void saveHistory() {
+                  while (history.size() > HISTORY_LIMIT) {
+                      history.remove(history.size() - 1);
+                  }
+                  try {
+                      JSONArray arr = new JSONArray();
+                      for (Hist h : history) {
+                          JSONObject o = new JSONObject();
+                          o.put("url", h.url);
+                          o.put("title", h.title);
+                          o.put("time", h.time);
+                          arr.put(o);
+                      }
+                      prefs.edit().putString("history", arr.toString()).apply();
+                  } catch (Exception ignored) {
+                      // историю не удалось сохранить
+                  }
+              }
+
+              private void addHistory(String url, String title) {
+                  if (!isWeb(url)) {
+                      return;
+                  }
+                  String safeTitle = (title == null || title.isEmpty()) ? hostOf(url) : title;
+                  if (!history.isEmpty() && history.get(0).url.equals(url)) {
+                      Hist first = history.get(0);
+                      first.time = System.currentTimeMillis();
+                      first.title = safeTitle;
+                  } else {
+                      Hist h = new Hist();
+                      h.url = url;
+                      h.title = safeTitle;
+                      h.time = System.currentTimeMillis();
+                      history.add(0, h);
+                  }
+                  saveHistory();
+              }
+
+              private void updateHistoryTitle(String url, String title) {
+                  if (!isWeb(url) || title == null || title.isEmpty()) {
+                      return;
+                  }
+                  for (Hist h : history) {
+                      if (h.url.equals(url)) {
+                          if (!title.equals(h.title)) {
+                              h.title = title;
+                              saveHistory();
+                          }
+                          return;
+                      }
+                  }
+              }
+
+              private void showHistory() {
+                  final LinearLayout box = new LinearLayout(this);
+                  box.setOrientation(LinearLayout.VERTICAL);
+                  box.setPadding(dp(16), dp(8), dp(16), 0);
+
+                  final EditText search = new EditText(this);
+                  search.setHint("Поиск по истории");
+                  search.setSingleLine(true);
+                  search.setTextColor(TEXT);
+                  search.setHintTextColor(MUTED);
+                  box.addView(search, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+                  final ArrayList<Hist> shown = new ArrayList<>();
+                  final DateFormat dateFormat = DateFormat.getDateTimeInstance(
+                          DateFormat.SHORT, DateFormat.SHORT, Locale.getDefault());
+
+                  final BaseAdapter adapter = new BaseAdapter() {
+                      @Override
+                      public int getCount() {
+                          return shown.size();
+                      }
+
+                      @Override
+                      public Object getItem(int position) {
+                          return shown.get(position);
+                      }
+
+                      @Override
+                      public long getItemId(int position) {
+                          return position;
+                      }
+
+                      @Override
+                      public View getView(int position, View convertView, ViewGroup parent) {
+                          Hist h = shown.get(position);
+
+                          LinearLayout row = new LinearLayout(MainActivity.this);
+                          row.setOrientation(LinearLayout.VERTICAL);
+                          row.setPadding(0, dp(8), 0, dp(8));
+
+                          TextView title = new TextView(MainActivity.this);
+                          title.setText(h.title);
+                          title.setTextColor(TEXT);
+                          title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+                          title.setSingleLine(true);
+                          title.setEllipsize(TextUtils.TruncateAt.END);
+                          row.addView(title, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+                          TextView sub = new TextView(MainActivity.this);
+                          sub.setText(dateFormat.format(new Date(h.time)) + "  ·  " + h.url);
+                          sub.setTextColor(MUTED);
+                          sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+                          sub.setSingleLine(true);
+                          sub.setEllipsize(TextUtils.TruncateAt.END);
+                          row.addView(sub, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+                          return row;
+                      }
+                  };
+
+                  final ListView list = new ListView(this);
+                  list.setAdapter(adapter);
+                  box.addView(list, new LinearLayout.LayoutParams(MATCH, dp(360)));
+
+                  final Runnable refresh = () -> {
+                      String q = search.getText().toString().trim().toLowerCase(Locale.ROOT);
+                      shown.clear();
+                      for (Hist h : history) {
+                          if (q.isEmpty()
+                                  || h.url.toLowerCase(Locale.ROOT).contains(q)
+                                  || h.title.toLowerCase(Locale.ROOT).contains(q)) {
+                              shown.add(h);
+                          }
+                      }
+                      adapter.notifyDataSetChanged();
+                  };
+
+                  search.addTextChangedListener(new TextWatcher() {
+                      @Override
+                      public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+                      }
+
+                      @Override
+                      public void onTextChanged(CharSequence s, int start, int before, int count) {
+                      }
+
+                      @Override
+                      public void afterTextChanged(Editable s) {
+                          refresh.run();
+                      }
+                  });
+                  refresh.run();
+
+                  final AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                          .setTitle("История (долгое нажатие — удалить)")
+                          .setView(box)
+                          .setNegativeButton("Закрыть", null)
+                          .setNeutralButton("Очистить", (d, which) -> confirmClearHistory())
+                          .create();
+
+                  list.setOnItemClickListener((parent, view, position, id) -> {
+                      String url = shown.get(position).url;
+                      dialog.dismiss();
+                      navigate(url);
+                  });
+
+                  list.setOnItemLongClickListener((parent, view, position, id) -> {
+                      Hist h = shown.get(position);
+                      history.remove(h);
+                      saveHistory();
+                      refresh.run();
+                      return true;
+                  });
+
+                  dialog.show();
+              }
+
+              private void confirmClearHistory() {
+                  new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                          .setTitle("Очистить всю историю?")
+                          .setPositiveButton("Очистить", (d, which) -> {
+                              history.clear();
+                              saveHistory();
+                          })
+                          .setNegativeButton("Отмена", null)
+                          .show();
+              }
+          }
+          RUYR_EOF
+          cat > icon.svg <<'RUYR_EOF'
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+            <title>RuyrBrowser</title>
+            <defs>
+              <linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="36" x2="0" y2="476">
+                <stop offset="0" stop-color="#ff00ff"/>
+                <stop offset="0.5" stop-color="#8f5df2"/>
+                <stop offset="1" stop-color="#27bde6"/>
+              </linearGradient>
+              <clipPath id="globe">
+                <circle cx="256" cy="256" r="220"/>
+              </clipPath>
+            </defs>
+
+            <!-- Глобус -->
+            <circle cx="256" cy="256" r="220" fill="url(#g)"/>
+            <g clip-path="url(#globe)" fill="none" stroke="#ffffff" stroke-width="12" stroke-linecap="round">
+              <!-- параллели -->
+              <line x1="0" y1="148" x2="512" y2="148"/>
+              <line x1="0" y1="258" x2="512" y2="258"/>
+              <line x1="0" y1="370" x2="512" y2="370"/>
+              <!-- меридианы -->
+              <line x1="256" y1="0" x2="256" y2="512"/>
+              <ellipse cx="256" cy="256" rx="128" ry="224"/>
+            </g>
+
+            <!-- Ручка лупы -->
+            <line x1="286" y1="324" x2="326" y2="380" stroke="#ffffff" stroke-width="28" stroke-linecap="round"/>
+            <line x1="286" y1="324" x2="326" y2="380" stroke="url(#g)" stroke-width="10" stroke-linecap="round"/>
+
+            <!-- Линза лупы -->
+            <circle cx="256" cy="257" r="68" fill="url(#g)" stroke="#ffffff" stroke-width="12"/>
+          </svg>
+          RUYR_EOF
+          cat > app/src/main/res/drawable/ic_back.xml <<'RUYR_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#00000000"
+                  android:pathData="M15,18 L9,12 L15,6"
+                  android:strokeColor="#FFFFFF"
+                  android:strokeLineCap="round"
+                  android:strokeLineJoin="round"
+                  android:strokeWidth="2" />
+          </vector>
+          RUYR_EOF
+          cat > app/src/main/res/drawable/ic_forward.xml <<'RUYR_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#00000000"
+                  android:pathData="M9,6 L15,12 L9,18"
+                  android:strokeColor="#FFFFFF"
+                  android:strokeLineCap="round"
+                  android:strokeLineJoin="round"
+                  android:strokeWidth="2" />
+          </vector>
+          RUYR_EOF
+          cat > app/src/main/res/drawable/ic_reload.xml <<'RUYR_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#00000000"
+                  android:pathData="M21,12 A9,9 0 1,1 18,5.3 M21,4 L21,9 L16,9"
+                  android:strokeColor="#FFFFFF"
+                  android:strokeLineCap="round"
+                  android:strokeLineJoin="round"
+                  android:strokeWidth="2" />
+          </vector>
+          RUYR_EOF
+          cat > app/src/main/res/drawable/ic_close.xml <<'RUYR_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#00000000"
+                  android:pathData="M18,6 L6,18 M6,6 L18,18"
+                  android:strokeColor="#FFFFFF"
+                  android:strokeLineCap="round"
+                  android:strokeLineJoin="round"
+                  android:strokeWidth="2" />
+          </vector>
+          RUYR_EOF
+          cat > app/src/main/res/drawable/ic_plus.xml <<'RUYR_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#00000000"
+                  android:pathData="M12,5 L12,19 M5,12 L19,12"
+                  android:strokeColor="#FFFFFF"
+                  android:strokeLineCap="round"
+                  android:strokeLineJoin="round"
+                  android:strokeWidth="2" />
+          </vector>
+          RUYR_EOF
+          cat > app/src/main/res/drawable/ic_history.xml <<'RUYR_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#00000000"
+                  android:pathData="M3,12 A9,9 0 1,0 21,12 A9,9 0 1,0 3,12 M12,7 L12,12 L15,14"
+                  android:strokeColor="#FFFFFF"
+                  android:strokeLineCap="round"
+                  android:strokeLineJoin="round"
+                  android:strokeWidth="2" />
+          </vector>
+          RUYR_EOF
+
+      - name: Render launcher icons from SVG
+        shell: bash
+        working-directory: ruyrbrowser-android
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y librsvg2-bin
+          for pair in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
+            density="${pair%:*}"
+            size="${pair##*:}"
+            mkdir -p "app/src/main/res/mipmap-${density}"
+            rsvg-convert -w "${size}" -h "${size}" icon.svg -o "app/src/main/res/mipmap-${density}/ic_launcher.png"
+          done
+          rsvg-convert -w 512 -h 512 icon.svg -o app/src/main/res/drawable-nodpi/logo.png
+          find app/src/main/res -type f | sort
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Prepare Android SDK
+        shell: bash
+        run: |
+          SDKM="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "${SDKM}" ]; then
+            yes | "${SDKM}" --licenses > /dev/null 2>&1 || true
+            "${SDKM}" "platforms;android-34" "build-tools;34.0.0" > /dev/null 2>&1 || true
+          fi
+
+      - name: Build debug APK
+        working-directory: ruyrbrowser-android
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Prepare APK file
+        shell: bash
+        run: cp ruyrbrowser-android/app/build/outputs/apk/debug/app-debug.apk RuyrBrowser.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RuyrBrowser-apk
+          path: RuyrBrowser.apk
+          if-no-files-found: error
+
+      - name: Publish APK to GitHub Releases
+        if: github.event_name != 'pull_request'
+        continue-on-error: true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
+          name: RuyrBrowser ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '(последняя сборка)' }}
+          files: RuyrBrowser.apk
